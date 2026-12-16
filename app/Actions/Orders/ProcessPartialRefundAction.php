@@ -1,0 +1,70 @@
+<?php
+
+namespace App\Actions\Orders;
+
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\WarehouseStock;
+use App\Services\CreditLedgerService;
+use App\Services\DiscountAllocationService;
+use DomainException;
+use Illuminate\Support\Facades\DB;
+
+class ProcessPartialRefundAction
+{
+    public function __construct(
+        private readonly DiscountAllocationService $discountService,
+        private readonly CreditLedgerService $creditLedgerService,
+    ) {}
+
+    /**
+     * Proses partial refund untuk item yang sudah dikirim.
+     *
+     * @param  array<int, array{order_item_id: int, qty: int}>  $items
+     */
+    public function execute(Order $order, array $items, ?string $idempotencyKey = null, ?int $userId = null): Order
+    {
+        return DB::transaction(function () use ($order, $items, $userId): Order {
+            $lockedOrder = Order::where('id', $order->id)->lockForUpdate()->firstOrFail();
+            $totalRefund = 0;
+
+            foreach ($items as $entry) {
+                $item = OrderItem::where('order_id', $lockedOrder->id)
+                    ->where('id', $entry['order_item_id'])
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $qty = (int) $entry['qty'];
+
+                if ($qty <= 0 || $qty > $item->qtyRefundable()) {
+                    throw new DomainException("Invalid refund qty for item #{$item->id}.");
+                }
+
+                $stock = WarehouseStock::where('warehouse_id', $item->warehouse_id)
+                    ->where('product_id', $item->product_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $stock->increment('stock_on_hand', $qty);
+
+                $item->qty_refunded += $qty;
+                $item->save();
+
+                $totalRefund += $this->discountService->calculateItemRefundAmount($lockedOrder, $item, $qty);
+            }
+
+            $lockedOrder->refunded_amount += $totalRefund;
+            $lockedOrder->save();
+
+            $this->creditLedgerService->credit(
+                customer: $lockedOrder->customer,
+                amount: $totalRefund,
+                reference: $lockedOrder,
+                notes: "Partial refund for {$lockedOrder->invoice_no}",
+                userId: $userId,
+            );
+
+            return $lockedOrder->fresh(['customer', 'items.product', 'items.warehouse']);
+        });
+    }
+}
