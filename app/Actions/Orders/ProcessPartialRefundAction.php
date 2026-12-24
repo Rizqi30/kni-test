@@ -28,6 +28,8 @@ class ProcessPartialRefundAction
             $lockedOrder = Order::where('id', $order->id)->lockForUpdate()->firstOrFail();
             $totalRefund = 0;
 
+            $validatedItems = [];
+
             foreach ($items as $entry) {
                 $item = OrderItem::where('order_id', $lockedOrder->id)
                     ->where('id', $entry['order_item_id'])
@@ -40,12 +42,25 @@ class ProcessPartialRefundAction
                     throw new DomainException("Invalid refund qty for item #{$item->id}.");
                 }
 
+                $validatedItems[] = ['item' => $item, 'qty' => $qty];
+            }
+
+            // Urutkan berdasarkan warehouse_id dan product_id ascending untuk mencegah deadlock.
+            usort($validatedItems, static function (array $a, array $b): int {
+                return [$a['item']->warehouse_id, $a['item']->product_id]
+                    <=> [$b['item']->warehouse_id, $b['item']->product_id];
+            });
+
+            foreach ($validatedItems as $entry) {
+                $item = $entry['item'];
+                $qty = $entry['qty'];
+
                 $stock = WarehouseStock::where('warehouse_id', $item->warehouse_id)
                     ->where('product_id', $item->product_id)
                     ->lockForUpdate()
                     ->firstOrFail();
 
-                $stock->increment('stock_on_hand', $qty);
+                $stock->increment('stock_quarantine', $qty);
 
                 $item->qty_refunded += $qty;
                 $item->save();
