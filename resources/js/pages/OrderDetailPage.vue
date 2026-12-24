@@ -13,6 +13,14 @@
             <div v-if="order" class="flex items-center gap-3">
                 <StatusBadge :status="order.status" />
                 <button
+                    v-if="order.status === 'partially_shipped'"
+                    type="button"
+                    class="rounded border border-rose-300 bg-white px-3 py-1.5 text-sm font-medium text-rose-700 hover:bg-rose-50"
+                    @click="cancelModalOpen = true"
+                >
+                    Cancel Remaining Items
+                </button>
+                <button
                     type="button"
                     class="rounded border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
                     @click="openRefundModal"
@@ -102,6 +110,32 @@
                 </button>
             </template>
         </AppModal>
+
+        <AppModal :open="cancelModalOpen" title="Batalkan Sisa Item" @close="cancelModalOpen = false">
+            <p class="text-sm text-slate-600">
+                Apakah Anda yakin ingin membatalkan seluruh sisa item yang belum dikirim pada order
+                <span class="font-medium text-slate-900">{{ order?.invoice_no }}</span>?
+                Stok yang direservasi akan dikembalikan ke gudang asal, sisa credit limit pelanggan akan dipulihkan, dan status order akan menjadi selesai.
+            </p>
+
+            <template #footer>
+                <button
+                    type="button"
+                    class="rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+                    @click="cancelModalOpen = false"
+                >
+                    Batal
+                </button>
+                <button
+                    type="button"
+                    :disabled="loading"
+                    class="rounded bg-rose-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+                    @click="submitCancelRemaining"
+                >
+                    {{ loading ? 'Memproses...' : 'Ya, Batalkan Sisa Item' }}
+                </button>
+            </template>
+        </AppModal>
     </div>
 </template>
 
@@ -118,6 +152,7 @@ const { loading, error, request } = useApi();
 
 const order = ref(null);
 const refundModalOpen = ref(false);
+const cancelModalOpen = ref(false);
 const refundForm = ref([]);
 
 const itemColumns = [
@@ -168,6 +203,16 @@ async function submitRefund() {
     });
 
     refundModalOpen.value = false;
+    await fetchOrder();
+}
+
+async function submitCancelRemaining() {
+    await request(`/orders/${order.value.id}/cancel-remaining`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+    });
+
+    cancelModalOpen.value = false;
     await fetchOrder();
 }
 
