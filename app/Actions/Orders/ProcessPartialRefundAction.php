@@ -2,6 +2,7 @@
 
 namespace App\Actions\Orders;
 
+use App\Models\IdempotencyKey;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\WarehouseStock;
@@ -24,7 +25,18 @@ class ProcessPartialRefundAction
      */
     public function execute(Order $order, array $items, ?string $idempotencyKey = null, ?int $userId = null): Order
     {
-        return DB::transaction(function () use ($order, $items, $userId): Order {
+        return DB::transaction(function () use ($order, $items, $idempotencyKey, $userId): Order {
+            if ($idempotencyKey !== null && $idempotencyKey !== '') {
+                $existingKey = IdempotencyKey::where('key', $idempotencyKey)
+                    ->where('endpoint', 'orders.refund')
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($existingKey !== null) {
+                    return $order->fresh(['customer', 'items.product', 'items.warehouse']);
+                }
+            }
+
             $lockedOrder = Order::where('id', $order->id)->lockForUpdate()->firstOrFail();
             $totalRefund = 0;
 
@@ -88,6 +100,19 @@ class ProcessPartialRefundAction
                 notes: "Partial refund for {$lockedOrder->invoice_no}",
                 userId: $userId,
             );
+
+            if ($idempotencyKey !== null && $idempotencyKey !== '') {
+                IdempotencyKey::create([
+                    'key' => $idempotencyKey,
+                    'endpoint' => 'orders.refund',
+                    'response_status' => 200,
+                    'response_body' => [
+                        'order_id' => $lockedOrder->id,
+                        'refunded_amount' => $lockedOrder->refunded_amount,
+                    ],
+                    'created_at' => now(),
+                ]);
+            }
 
             return $lockedOrder->fresh(['customer', 'items.product', 'items.warehouse']);
         });
