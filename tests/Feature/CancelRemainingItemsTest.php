@@ -38,7 +38,7 @@ class CancelRemainingItemsTest extends TestCase
         $product = Product::create([
             'sku' => 'SKU-001',
             'name' => 'Produk Uji',
-            'unit_price' => 1_000_000,
+            'price' => 1_000_000,
         ]);
 
         $stock = WarehouseStock::create([
