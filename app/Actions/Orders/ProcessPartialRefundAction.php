@@ -53,6 +53,16 @@ class ProcessPartialRefundAction
                 $totalRefund += $this->discountService->calculateItemRefundAmount($lockedOrder, $item, $qty);
             }
 
+            $allItemsFullyRefunded = ! $lockedOrder->items()
+                ->whereRaw('qty_shipped - qty_refunded > 0')
+                ->exists();
+
+            $totalRefund = $this->discountService->adjustToRemainingRefundable(
+                $lockedOrder,
+                $totalRefund,
+                $allItemsFullyRefunded,
+            );
+
             $lockedOrder->refunded_amount += $totalRefund;
             $lockedOrder->save();
 
